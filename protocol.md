@@ -112,6 +112,8 @@ Only on C4EVO.
 
 This one is very interesting. It returns the measurements of the charging channels. Second byte is the 0-indexed channel number. Refer to the implementation for details.
 
+**C4 application 1.1.0.16:** The `0xDF` reply contains 26 bytes, including the response opcode. In normal measurement modes, offsets 8–9 and 10–11 hold signed little-endian 16-bit slot voltage (nominal mV) and current (nominal mA), respectively. In completed state (mode 4, indicated by byte 2), these fields contain parts of internal estimator values instead. They must not be interpreted as measured voltage or current, including in plots. This was established by static analysis of C4 1.1.0.16; other firmware builds require separate verification.
+
 ### 0xE0
 
 Device model and firmware version. Parameters don't change the packet. Refer to the implementation for details.
@@ -164,9 +166,28 @@ Verifies the checksum of the flash. Only works in bootloader mode. See implement
 
 Returns miscellaneous sensor information, containing PSU voltage, USB output voltage, some numbers that look like internal voltages and the temperature sensors. The meaning of the last one is unclear, might be the CPU?
 
+**C4 application 1.1.0.16:** Static firmware analysis clarifies the `0xF9` reply (29 bytes). Offsets below are decimal and inclusive, with the response opcode at offset 0. Multibyte fields are little-endian.
+
+| Offset | Encoding | Meaning |
+| --- | --- | --- |
+| 0 | uint8 | Response opcode (`0xF9`) |
+| 1–4 | int32 | Sign-extended diagnostic error byte |
+| 5–6 | uint16 | Diagnostic measurement failure mask (bits 0–12); not a general safety assessment |
+| 7–8 | uint16 | Input supply voltage (mV) |
+| 9–10 | uint16 | USB output voltage (mV) |
+| 11–14 | 2 × uint16 | Filtered nominal 2.5 V and 1.25 V reference estimates (mV) |
+| 15–22 | 4 × uint16 | Current-sense zero baselines, CH1–CH4 (ADC counts) |
+| 23–26 | 4 × int8 | Slot thermistor readings (°C), nominally CH4, CH3, CH2, CH1 |
+| 27 | int8 | Shared thermistor (°C), before the +6 adjustment in `0xDF` |
+| 28 | uint8 | Unassigned trailing byte; observed as zero |
+
+The nominal slot-temperature mapping has side-dependent exceptions for CH2 and CH3 in the analysed C4 code. The physical location of the shared thermistor remains unverified. The C4 interpretation is consistent with ordinary DNT Smart PRO measurement captures, but has not been established for all firmware builds.
+
 ### 0xFA
 
 Voltage information for each channel. They come in pairs of two. One of them is the voltage during charging, and the other one is the actual current cell voltage. If a channel is empty, the ADC input is floating, and the read value is bogus. Unfortunately it seems as if there is an off-by-one, so voltage 1 is always 0, and the cell voltage of channel 4 is missing. If you insert a Lithium cell into a channel, the voltage as transmitted by the charger seems to be 1 V too low. It does not directly read from the ADCs, but it reads from memory. I can't see where this memory gets written.
+
+**C4 application 1.1.0.16:** The earlier interpretation above is provisional. The `0xFB` reply has 19 bytes. The first 16-bit word after the opcode (offsets 1–2) is a diagnostic mask, not a missing or zero-valued voltage measurement. Offsets 3–18 contain eight unsigned little-endian 16-bit raw ADC counts, arranged as two readings per slot. Their exact electrical meaning and scaling require hardware verification; they should not be presented as calibrated cell voltages. The mask was zero in ordinary DNT Smart PRO captures. The analysed C4 handler can have a diagnostic bookkeeping side effect in service states, so routine polling should not be assumed to be universally read-only. Other firmware builds require separate verification.
 
 ### 0xFC
 
